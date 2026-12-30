@@ -23,7 +23,7 @@
 - **Node.js** (or **Bun**, since this project includes `bun.lock`)
 - **Git**
 
-### Installation
+## Installation
 
 1. Clone the repository:
    ```bash
@@ -37,3 +37,6 @@
    # or
    bun install
     ```
+
+## Contribute
+Contributors are welcome
