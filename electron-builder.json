@@ -12,6 +12,7 @@
     "!dist/assets/aistudio/*.py"
   ],
   "win": {
+    "icon": "electron/icon.ico",
     "target": [
       {
         "target": "portable",
@@ -23,10 +24,12 @@
     "artifactName": "${productName}-Portable-${version}.${ext}"
   },
   "mac": {
+    "icon": "electron/icon.png",
     "target": ["zip", "dmg"],
     "category": "public.app-category.photography"
   },
   "linux": {
+    "icon": "electron/icon.png",
     "target": ["AppImage"],
     "category": "Graphics"
   }
