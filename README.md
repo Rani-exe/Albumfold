@@ -3,7 +3,7 @@
   <h1>Albumfold</h1>
   <p>A creative album design application that makes it easy to turn photographs into beautifully designed photo albums and photobooks.</p>
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-black.svg" alt="License: MIT" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-black.svg" alt="License: GPL-3.0" /></a>
     <img src="https://img.shields.io/badge/version-1.0.0-black.svg" alt="Version: 1.0.0" />
   </p>
 </div>
