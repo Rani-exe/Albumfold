@@ -20,7 +20,7 @@
 
 ### Prerequisites
 
-- **Node.js** (or **Bun**, since this project includes `bun.lock`)
+- **Node.js**
 - **Git**
 
 ## Installation
@@ -34,9 +34,7 @@
 2. Install dependencies:
    ```bash
    npm install
-   # or
-   bun install
-    ```
+   ```
 
 ## Contribute
 Contributors are welcome
