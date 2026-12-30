@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlbumProject, PhotoAsset } from './types/album';
+import { AlbumProject, CoverConfig, PhotoAsset } from './types/album';
 import { SAMPLE_PHOTOS } from './lib/samplePhotos';
 import {
   createProject,
@@ -134,9 +134,10 @@ export default function App() {
     name: string,
     widthIn: number,
     heightIn: number,
-    dpi: number
+    dpi: number,
+    coverConfig: CoverConfig | null
   ) => {
-    const created = await createProject(name, widthIn, heightIn, dpi);
+    const created = await createProject(name, widthIn, heightIn, dpi, coverConfig);
     await refreshProjects();
     setActiveProject(created);
   };
@@ -144,12 +145,15 @@ export default function App() {
   const handleImportProjectFile = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = parseAlbumCraftJson(text, file.name.replace(/\.albumcraft$/i, ''));
+      const parsed = parseAlbumCraftJson(
+        text,
+        file.name.replace(/\.(albumfold|albumcraft)$/i, '')
+      );
       const saved = await saveProject(parsed);
       await refreshProjects();
       setActiveProject(saved);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Could not open .albumcraft file');
+      setImportError(err instanceof Error ? err.message : 'Could not open project file');
     }
   };
 
@@ -160,7 +164,7 @@ export default function App() {
     const a = document.createElement('a');
     const safeName = project.name.replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'Album';
     a.href = url;
-    a.download = `${safeName}.albumcraft`;
+    a.download = `${safeName}.albumfold`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -198,13 +202,8 @@ export default function App() {
         key={activeProject.id}
         initialAlbum={activeProject}
         photos={photos}
-        hasSamplesLoaded={includeSamples}
         onImportFiles={handleImportFiles}
         onRemovePhotos={handleRemoveProjectPhotos}
-        onLoadSamples={() => {
-          setHiddenSamplePaths(new Set());
-          setIncludeSamples(true);
-        }}
         onSaveProject={handleSaveProject}
         onExportProjectFile={handleExportProjectFile}
         onBackToHome={() => {

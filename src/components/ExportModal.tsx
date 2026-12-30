@@ -8,7 +8,7 @@ import {
   Images,
   X,
 } from 'lucide-react';
-import { AlbumProject } from '../types/album';
+import { AlbumProject, getInteriorSpreadCount, hasCoverSpread } from '../types/album';
 
 export type ExportFormat = 'jpeg' | 'pdf' | 'albumcraft';
 
@@ -57,7 +57,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const outWidthPx = Math.round(album.width_in * album.dpi);
   const outHeightPx = Math.round(album.height_in * album.dpi);
+  const hasCover = hasCoverSpread(album);
   const spreadCount = album.spreads.length;
+  const interiorCount = getInteriorSpreadCount(album);
+  const summaryCountText = hasCover
+    ? `Cover + ${interiorCount} ${interiorCount === 1 ? 'spread' : 'spreads'}`
+    : `${spreadCount} ${spreadCount === 1 ? 'spread' : 'spreads'}`;
   const pct = total > 0 ? Math.round((current / total) * 100) : 0;
   const finished = Boolean(doneMessage || errorMessage);
 
@@ -66,7 +71,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       ? 'Export JPEGs'
       : format === 'pdf'
       ? 'Export PDF'
-      : 'Export .albumcraft';
+      : 'Export .albumfold';
 
   return (
     <div
@@ -90,8 +95,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </h3>
             {!isExporting && !finished && (
               <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                {album.name} · {spreadCount} {spreadCount === 1 ? 'spread' : 'spreads'} ·{' '}
-                {album.width_in}×{album.height_in} in
+                {album.name} · {summaryCountText} · {album.width_in}×{album.height_in} in
               </p>
             )}
           </div>
@@ -194,9 +198,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">PDF Document</div>
                     <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                      Multi-page {album.width_in}×{album.height_in} in PDF across all{' '}
-                      {spreadCount} {spreadCount === 1 ? 'spread' : 'spreads'} for lab upload or
-                      client proofing.
+                      Multi-page PDF across {summaryCountText} ({album.width_in}×{album.height_in} in
+                      {hasCover && album.coverConfig
+                        ? `, cover ${album.coverConfig.width_in}×${album.coverConfig.height_in} in`
+                        : ''}
+                      ) for lab upload or client proofing.
                     </p>
                   </div>
                 </button>
@@ -252,7 +258,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <FileCode2 className="w-4 h-4" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold">AlbumCraft File (.albumcraft)</div>
+                  <div className="text-sm font-semibold">Albumfold File (.albumfold)</div>
                   <p className="text-xs text-zinc-400 mt-0.5">
                     Save an editable project file with all spread layouts and settings to reopen
                     later.

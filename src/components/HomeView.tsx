@@ -1,13 +1,19 @@
 import React, { useRef, useState } from 'react';
 import { BookOpen, Download, FolderInput, Pencil, Plus, Trash2 } from 'lucide-react';
-import { AlbumProject } from '../types/album';
+import { AlbumProject, CoverConfig, getInteriorSpreadCount, hasCoverSpread } from '../types/album';
 import { NewAlbumModal } from './NewAlbumModal';
 
 interface HomeViewProps {
   projects: AlbumProject[];
   loading: boolean;
   onOpenProject: (project: AlbumProject) => void;
-  onCreateProject: (name: string, widthIn: number, heightIn: number, dpi: number) => void;
+  onCreateProject: (
+    name: string,
+    widthIn: number,
+    heightIn: number,
+    dpi: number,
+    coverConfig: CoverConfig | null
+  ) => void;
   onImportProjectFile: (file: File) => void;
   onExportProjectFile: (project: AlbumProject) => void;
   onRenameProject: (id: string, nextName: string) => void;
@@ -114,7 +120,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".albumcraft,.json"
+          accept=".albumfold,.albumcraft,.json"
           onChange={handleImportChange}
           className="hidden"
         />
@@ -134,7 +140,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   Design heirloom album spreads with darkroom precision.
                 </h1>
                 <p className="text-sm lg:text-base text-zinc-600 max-w-xl leading-relaxed">
-                  Drop your shoot folder onto the workspace, snap frames to print bleed and gutter safe zones, pan focal crops inside any frame, and export full-resolution 300 DPI JPEG spreads.
+                  Drop your shoot folder onto the workspace, snap frames to print bleed and gutter safe zones, pan focal crops inside any frame, and export full-resolution JPEG spreads.
                 </p>
               </div>
 
@@ -158,11 +164,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-5 relative min-h-[260px] bg-[#eae5d8] flex items-center justify-center p-6">
+            <div className="lg:col-span-5 relative min-h-[260px] bg-[#eeede4] border-t lg:border-t-0 lg:border-l border-zinc-200 flex items-center justify-center p-6">
               <img
-                src="/assets/aistudio/Gemini_Generated_Image_2roccp2roccp2roc_b2cb1c2b.jpeg"
-                alt="Album Craft"
-                className="w-full max-w-[260px] aspect-[3/4] object-contain"
+                src="/assets/aistudio/Albumfold_Logo_89f19bdc.jpeg"
+                alt="Albumfold — Photobook & Album Builder"
+                className="w-full max-w-[420px] aspect-[16/9] object-contain mix-blend-multiply brightness-[1.04] contrast-[1.02]"
               />
             </div>
           </section>
@@ -193,7 +199,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   No albums in your studio yet
                 </p>
                 <p className="text-sm text-zinc-500 max-w-md mx-auto">
-                  Create a blank spread book or import an existing `.albumcraft` file from your computer.
+                  Create a blank spread book or import an existing `.albumfold` file from your computer.
                 </p>
                 <button
                   type="button"
@@ -277,8 +283,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <span>{project.dpi} DPI</span>
                             <span aria-hidden="true">·</span>
                             <span>
-                              {project.spreads.length}{' '}
-                              {project.spreads.length === 1 ? 'spread' : 'spreads'}
+                              {(() => {
+                                const interior = getInteriorSpreadCount(project);
+                                const label = `${interior} ${interior === 1 ? 'spread' : 'spreads'}`;
+                                return hasCoverSpread(project) ? `Cover + ${label}` : label;
+                              })()}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span>{formatDate(project.updatedAt)}</span>
@@ -307,7 +316,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onExportProjectFile(project)}
-                              title="Download .albumcraft project file"
+                              title="Download .albumfold project file"
                               aria-label={`Export ${project.name} project file`}
                               className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition-colors"
                             >
@@ -338,9 +347,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <NewAlbumModal
         open={showNewModal}
         onClose={() => setShowNewModal(false)}
-        onCreate={(name, w, h, dpi) => {
+        onCreate={(name, w, h, dpi, coverConfig) => {
           setShowNewModal(false);
-          onCreateProject(name, w, h, dpi);
+          onCreateProject(name, w, h, dpi, coverConfig);
         }}
       />
 

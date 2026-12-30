@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
-import { AlbumProject } from '../types/album';
+import { BookOpen, Lock, Plus } from 'lucide-react';
+import {
+  AlbumProject,
+  getInteriorSpreadCount,
+  getSpreadDimensions,
+  getSpreadLabel,
+  hasCoverSpread,
+} from '../types/album';
 import { renderSpreadToDataUrl } from '../lib/render';
 
 interface SpreadStripProps {
@@ -11,6 +17,7 @@ interface SpreadStripProps {
   onSelectSpread: (index: number) => void;
   onReorderSpreads: (fromIndex: number, toIndex: number) => void;
   onAddSpread: () => void;
+  onManageCover?: () => void;
 }
 
 interface DragState {
@@ -20,7 +27,7 @@ interface DragState {
   clientX: number;
   clientY: number;
   active: boolean;
-  insertSlot: number; // 0..spreads.length
+  insertSlot: number; // firstMovableIdx..spreads.length
 }
 
 export const SpreadStrip: React.FC<SpreadStripProps> = ({
@@ -31,6 +38,7 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
   onSelectSpread,
   onReorderSpreads,
   onAddSpread,
+  onManageCover,
 }) => {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -38,6 +46,10 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
   const itemRefs = useRef<Array<HTMLDivElement | null>>([]);
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
+
+  const hasCover = hasCoverSpread(album);
+  const firstMovableIdx = hasCover ? 1 : 0;
+  const interiorCount = getInteriorSpreadCount(album);
 
   const thumbWidth = 200;
   const thumbHeight = Math.max(44, Math.round((thumbWidth * album.height_in) / album.width_in));
@@ -73,7 +85,7 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
   }, [album, photoUrlMap, filenameUrlMap]);
 
   const computeInsertSlot = (clientX: number, count: number): number => {
-    for (let i = 0; i < count; i++) {
+    for (let i = firstMovableIdx; i < count; i++) {
       const el = itemRefs.current[i];
       if (!el) continue;
       const rect = el.getBoundingClientRect();
@@ -126,9 +138,10 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
         return;
       }
 
-      const targetIdx =
+      const rawTarget =
         cur.insertSlot > cur.fromIdx ? cur.insertSlot - 1 : cur.insertSlot;
-      if (targetIdx !== cur.fromIdx) {
+      const targetIdx = Math.max(firstMovableIdx, rawTarget);
+      if (cur.fromIdx >= firstMovableIdx && targetIdx !== cur.fromIdx) {
         onReorderSpreads(cur.fromIdx, targetIdx);
       }
     };
@@ -141,10 +154,24 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [Boolean(drag), album.spreads.length, onSelectSpread, onReorderSpreads]);
+  }, [Boolean(drag), album.spreads.length, firstMovableIdx, onSelectSpread, onReorderSpreads]);
 
   const cardW = Math.round(thumbWidth * 0.72);
   const cardH = Math.round(thumbHeight * 0.72);
+
+  const getCardSize = (spIndex: number) => {
+    const sp = album.spreads[spIndex];
+    if (!sp?.isCover) return { w: cardW, h: cardH };
+    const dims = getSpreadDimensions(album, sp);
+    const ratio = dims.width_in / Math.max(0.1, dims.height_in);
+    let w = Math.round(cardH * ratio);
+    let h = cardH;
+    if (w > 180) {
+      w = 180;
+      h = Math.max(40, Math.round(w / ratio));
+    }
+    return { w: Math.max(52, w), h };
+  };
 
   const draggedSpread = drag?.active ? album.spreads[drag.fromIdx] : null;
   const draggedThumb = draggedSpread
@@ -153,12 +180,37 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
 
   return (
     <section className="h-36 shrink-0 bg-[#181a1e] border-t border-zinc-800 flex flex-col select-none">
-      <div className="px-4 py-1.5 border-b border-zinc-800/70 flex items-center justify-between">
-        <span className="text-xs font-semibold text-zinc-400">
-          Spreads <span className="text-zinc-500 font-normal ml-1">· Drag to reorder</span>
-        </span>
-        <span className="text-xs text-zinc-500 tabular-nums">
-          {album.spreads.length} {album.spreads.length === 1 ? 'spread' : 'spreads'}
+      <div className="px-4 py-1.5 border-b border-zinc-800/70 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-xs font-semibold text-zinc-400 truncate">
+            Spreads{' '}
+            <span className="text-zinc-500 font-normal ml-1">
+              · {hasCover ? 'Cover locked · Drag spreads to reorder' : 'Drag to reorder'}
+            </span>
+          </span>
+          {onManageCover && (
+            <button
+              type="button"
+              onClick={onManageCover}
+              title={
+                hasCover
+                  ? 'Edit cover size or remove cover page'
+                  : 'Add a locked cover page to this album'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                hasCover
+                  ? 'text-amber-300/90 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30'
+                  : 'text-zinc-300 hover:text-white bg-zinc-800/80 hover:bg-zinc-700 border border-zinc-700'
+              }`}
+            >
+              <BookOpen className="w-3 h-3" />
+              <span>{hasCover ? 'Cover Settings' : 'Add Cover'}</span>
+            </button>
+          )}
+        </div>
+        <span className="text-xs text-zinc-500 tabular-nums shrink-0">
+          {hasCover ? 'Cover + ' : ''}
+          {interiorCount} {interiorCount === 1 ? 'spread' : 'spreads'}
         </span>
       </div>
 
@@ -167,11 +219,15 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
         className="flex-1 overflow-x-auto overflow-y-hidden px-4 py-2 flex items-center gap-3"
       >
         {album.spreads.map((sp, i) => {
+          const isCover = Boolean(sp.isCover);
+          const label = getSpreadLabel(album, i);
+          const size = getCardSize(i);
           const key = `${sp.id}:${JSON.stringify(sp.frames)}`;
           const src = thumbs[key];
           const isActive = i === currentIndex;
           const isBeingDragged = drag?.active && drag.fromIdx === i;
           const showBarBefore =
+            !isCover &&
             drag?.active &&
             drag.insertSlot === i &&
             drag.fromIdx !== i &&
@@ -196,6 +252,10 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
                 tabIndex={0}
                 onPointerDown={(e) => {
                   if (e.button !== 0) return;
+                  if (isCover) {
+                    onSelectSpread(i);
+                    return;
+                  }
                   e.preventDefault();
                   setDrag({
                     fromIdx: i,
@@ -213,20 +273,27 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
                     onSelectSpread(i);
                   }
                 }}
-                className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg transition-all cursor-grab active:cursor-grabbing outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                title={isCover ? 'Cover page (locked first)' : label}
+                className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg transition-all outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                  isCover ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                } ${
                   isActive
-                    ? 'bg-blue-600/20 ring-2 ring-blue-500'
+                    ? isCover
+                      ? 'bg-amber-500/15 ring-2 ring-amber-400'
+                      : 'bg-blue-600/20 ring-2 ring-blue-500'
+                    : isCover
+                    ? 'hover:bg-zinc-800/70 ring-1 ring-amber-500/35'
                     : 'hover:bg-zinc-800/70 ring-1 ring-zinc-800'
                 } ${isBeingDragged ? 'opacity-35 scale-95' : ''}`}
               >
                 <div
-                  style={{ width: `${cardW}px`, height: `${cardH}px` }}
+                  style={{ width: `${size.w}px`, height: `${size.h}px` }}
                   className="bg-white rounded-xs overflow-hidden shadow-sm relative pointer-events-none"
                 >
                   {src ? (
                     <img
                       src={src}
-                      alt={`Pages ${2 * i + 1}-${2 * i + 2}`}
+                      alt={label}
                       draggable={false}
                       className="w-full h-full object-cover"
                     />
@@ -236,13 +303,24 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
                   <div className="absolute inset-y-0 left-1/2 w-px bg-black/15" />
                 </div>
                 <span
-                  className={`text-[11px] tabular-nums whitespace-nowrap pointer-events-none ${
-                    isActive ? 'text-blue-300 font-semibold' : 'text-zinc-400'
+                  className={`inline-flex items-center gap-1 text-[11px] tabular-nums whitespace-nowrap pointer-events-none ${
+                    isCover
+                      ? isActive
+                        ? 'text-amber-300 font-semibold'
+                        : 'text-amber-400/90 font-medium'
+                      : isActive
+                      ? 'text-blue-300 font-semibold'
+                      : 'text-zinc-400'
                   }`}
                 >
-                  Pages {2 * i + 1}–{2 * i + 2}
+                  {isCover && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                  {label}
                 </span>
               </div>
+
+              {isCover && album.spreads.length > 1 && (
+                <div className="h-16 w-px bg-zinc-700/80 shrink-0 mx-0.5" aria-hidden="true" />
+              )}
 
               {showBarAfter && (
                 <div className="w-1 h-24 shrink-0 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.65)]" />
@@ -302,7 +380,7 @@ export const SpreadStrip: React.FC<SpreadStripProps> = ({
             <div className="absolute inset-y-0 left-1/2 w-px bg-black/15" />
           </div>
           <span className="text-[11px] font-semibold text-yellow-300 tabular-nums whitespace-nowrap">
-            Pages {2 * drag.fromIdx + 1}–{2 * drag.fromIdx + 2}
+            {getSpreadLabel(album, drag.fromIdx)}
           </span>
         </div>
       )}

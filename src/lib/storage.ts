@@ -1,4 +1,4 @@
-import { AlbumProject, PhotoAsset, Spread, createId } from '../types/album';
+import { AlbumProject, CoverConfig, PhotoAsset, Spread, createId } from '../types/album';
 import { SAMPLE_PHOTOS, createStarterDemoAlbum } from './samplePhotos';
 import { renderSpreadToDataUrl } from './render';
 
@@ -101,8 +101,28 @@ export async function createProject(
   name: string,
   width_in: number,
   height_in: number,
-  dpi: number
+  dpi: number,
+  coverConfig?: CoverConfig | null
 ): Promise<AlbumProject> {
+  const validCover =
+    coverConfig &&
+    Number.isFinite(coverConfig.width_in) &&
+    Number.isFinite(coverConfig.height_in) &&
+    Number.isFinite(coverConfig.dpi)
+      ? {
+          width_in: coverConfig.width_in,
+          height_in: coverConfig.height_in,
+          dpi: coverConfig.dpi,
+        }
+      : null;
+
+  const spreads: Spread[] = validCover
+    ? [
+        { id: createId('sp'), isCover: true, frames: [] },
+        { id: createId('sp'), frames: [] },
+      ]
+    : [{ id: createId('sp'), frames: [] }];
+
   const album: AlbumProject = {
     id: createId('alb'),
     version: 2,
@@ -110,9 +130,10 @@ export async function createProject(
     width_in,
     height_in,
     dpi,
+    coverConfig: validCover,
     cover: '',
     folder: '',
-    spreads: [{ id: createId('sp'), frames: [] }],
+    spreads,
     updatedAt: Date.now(),
   };
   return saveProject(album);
@@ -297,9 +318,11 @@ export function exportAlbumCraftJson(album: AlbumProject): string {
     width_in: album.width_in,
     height_in: album.height_in,
     dpi: album.dpi,
+    ...(album.coverConfig ? { coverConfig: album.coverConfig } : {}),
     cover: rawCover,
     folder: album.folder,
     spreads: album.spreads.map((sp) => ({
+      ...(sp.isCover ? { isCover: true } : {}),
       frames: sp.frames.map((f) => ({
         path: f.path,
         x: f.x,
@@ -309,6 +332,9 @@ export function exportAlbumCraftJson(album: AlbumProject): string {
         mode: f.mode,
         fx: f.fx,
         fy: f.fy,
+        ...(f.opacity !== undefined && f.opacity !== 1 ? { opacity: f.opacity } : {}),
+        ...(f.zoom !== undefined && f.zoom !== 1 ? { zoom: f.zoom } : {}),
+        ...(f.rotation !== undefined && f.rotation !== 0 ? { rotation: f.rotation } : {}),
       })),
     })),
   };
@@ -318,7 +344,7 @@ export function exportAlbumCraftJson(album: AlbumProject): string {
 export function parseAlbumCraftJson(rawText: string, fallbackName = 'Imported Album'): AlbumProject {
   const d = JSON.parse(rawText);
   if (!d || typeof d !== 'object' || typeof d.width_in !== 'number' || typeof d.height_in !== 'number') {
-    throw new Error('Invalid .albumcraft project file');
+    throw new Error('Invalid Albumfold project file');
   }
 
   let cover = typeof d.cover === 'string' ? d.cover : '';
@@ -326,24 +352,52 @@ export function parseAlbumCraftJson(rawText: string, fallbackName = 'Imported Al
     cover = `data:image/jpeg;base64,${cover}`;
   }
 
-  const spreads: Spread[] = Array.isArray(d.spreads) && d.spreads.length > 0
-    ? d.spreads.map((s: { frames?: Array<Record<string, unknown>> }) => ({
-        id: createId('sp'),
-        frames: Array.isArray(s.frames)
-          ? s.frames.map((f) => ({
-              id: createId('fr'),
-              path: String(f.path ?? ''),
-              x: Number(f.x ?? 0),
-              y: Number(f.y ?? 0),
-              w: Number(f.w ?? 0.5),
-              h: Number(f.h ?? 0.5),
-              mode: f.mode === 'fit' ? 'fit' : 'fill',
-              fx: typeof f.fx === 'number' ? f.fx : 0.5,
-              fy: typeof f.fy === 'number' ? f.fy : 0.5,
-            }))
-          : [],
-      }))
-    : [{ id: createId('sp'), frames: [] }];
+  const rawCoverCfg = d.coverConfig;
+  const coverConfig: CoverConfig | null =
+    rawCoverCfg &&
+    typeof rawCoverCfg === 'object' &&
+    typeof rawCoverCfg.width_in === 'number' &&
+    typeof rawCoverCfg.height_in === 'number' &&
+    typeof rawCoverCfg.dpi === 'number'
+      ? {
+          width_in: rawCoverCfg.width_in,
+          height_in: rawCoverCfg.height_in,
+          dpi: rawCoverCfg.dpi,
+        }
+      : null;
+
+  let spreads: Spread[] =
+    Array.isArray(d.spreads) && d.spreads.length > 0
+      ? d.spreads.map((s: { isCover?: boolean; frames?: Array<Record<string, unknown>> }) => ({
+          id: createId('sp'),
+          ...(s.isCover ? { isCover: true } : {}),
+          frames: Array.isArray(s.frames)
+            ? s.frames.map((f) => ({
+                id: createId('fr'),
+                path: String(f.path ?? ''),
+                x: Number(f.x ?? 0),
+                y: Number(f.y ?? 0),
+                w: Number(f.w ?? 0.5),
+                h: Number(f.h ?? 0.5),
+                mode: f.mode === 'fit' ? 'fit' : 'fill',
+                fx: typeof f.fx === 'number' ? f.fx : 0.5,
+                fy: typeof f.fy === 'number' ? f.fy : 0.5,
+                ...(typeof f.opacity === 'number' ? { opacity: f.opacity } : {}),
+                ...(typeof f.zoom === 'number' ? { zoom: f.zoom } : {}),
+                ...(typeof f.rotation === 'number' ? { rotation: f.rotation } : {}),
+              }))
+            : [],
+        }))
+      : [{ id: createId('sp'), frames: [] }];
+
+  // Always keep any designated cover spread locked at index 0
+  const coverIdx = spreads.findIndex((s) => s.isCover);
+  if (coverIdx > 0) {
+    const [cov] = spreads.splice(coverIdx, 1);
+    spreads = [cov, ...spreads];
+  } else if (coverConfig && coverIdx === -1) {
+    spreads = [{ id: createId('sp'), isCover: true, frames: [] }, ...spreads];
+  }
 
   return {
     id: createId('alb'),
@@ -352,6 +406,7 @@ export function parseAlbumCraftJson(rawText: string, fallbackName = 'Imported Al
     width_in: Number(d.width_in),
     height_in: Number(d.height_in),
     dpi: Number(d.dpi || 300),
+    coverConfig,
     cover,
     folder: String(d.folder || ''),
     spreads,

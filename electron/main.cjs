@@ -19,7 +19,7 @@ protocol.registerSchemesAsPrivileged([
 // Keep saved albums & imported photos next to the portable .exe when launched as a portable executable
 const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
 if (portableDir) {
-  const portableDataDir = path.join(portableDir, 'AlbumCraft-Data');
+  const portableDataDir = path.join(portableDir, 'Albumfold-Data');
   try {
     fs.mkdirSync(portableDataDir, { recursive: true });
     fs.accessSync(portableDataDir, fs.constants.W_OK);
@@ -37,7 +37,7 @@ function createMainWindow() {
     height: 900,
     minWidth: 1024,
     minHeight: 700,
-    title: 'AlbumCraft',
+    title: 'Albumfold',
     backgroundColor: '#141518',
     autoHideMenuBar: true,
     webPreferences: {
@@ -56,7 +56,7 @@ function createMainWindow() {
     return { action: 'deny' };
   });
 
-  win.loadURL('app://albumcraft/index.html');
+  win.loadURL('app://albumfold/index.html');
 }
 
 app.whenReady().then(() => {

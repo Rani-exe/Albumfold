@@ -1,4 +1,4 @@
-import { AlbumProject, FrameMode, Spread, spreadHeightUnits, spreadWidthUnits } from '../types/album';
+import { AlbumProject, FrameMode, Spread, clamp, spreadHeightUnits, spreadWidthUnits } from '../types/album';
 
 const imageCache = new Map<string, HTMLImageElement>();
 const inflightLoads = new Map<string, Promise<HTMLImageElement | null>>();
@@ -52,23 +52,35 @@ export function resolvePhotoUrl(
   return null;
 }
 
-export function paintPhotoToCtx(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
-  rx: number,
-  ry: number,
+export interface FramePaintOptions {
+  opacity?: number;
+  zoom?: number;
+  rotation?: number;
+  cropRatio?: [number, number] | null;
+}
+
+export interface FrameDrawLayout {
+  sxOffset: number;
+  syOffset: number;
+  iw: number;
+  ih: number;
+  dw: number;
+  dh: number;
+  ox: number;
+  oy: number;
+  rad: number;
+}
+
+export function computeFrameDrawLayout(
+  rawW: number,
+  rawH: number,
   rw: number,
   rh: number,
   mode: FrameMode,
-  fx: number,
-  fy: number,
+  zoom = 1,
+  rotation = 0,
   cropRatio?: [number, number] | null
-): void {
-  const rawW = img.naturalWidth || img.width;
-  const rawH = img.naturalHeight || img.height;
-  if (rawW === 0 || rawH === 0 || rw <= 0 || rh <= 0) return;
-
-  // Optional aspect crop (used by Layout Picker 1:1 / 3:2 tools)
+): FrameDrawLayout {
   let sxOffset = 0;
   let syOffset = 0;
   let iw = rawW;
@@ -84,28 +96,90 @@ export function paintPhotoToCtx(
     }
   }
 
+  const safeZoom = clamp(zoom, 1, 4);
+  const rad = (clamp(rotation, -180, 180) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+
+  if (mode === 'fit') {
+    const baseScale = Math.min(rw / iw, rh / ih);
+    const sc = baseScale * safeZoom;
+    const dw = iw * sc;
+    const dh = ih * sc;
+    // Allow panning when zoomed image overflows the frame bounds
+    const ox = Math.max(0, dw - rw);
+    const oy = Math.max(0, dh - rh);
+    return { sxOffset, syOffset, iw, ih, dw, dh, ox, oy, rad };
+  }
+
+  // Fill mode: expand base scale so rotated image always covers all 4 frame corners
+  const needW = rw * c + rh * s;
+  const needH = rw * s + rh * c;
+  const baseScale = Math.max(needW / iw, needH / ih);
+  const sc = baseScale * safeZoom;
+  const dw = iw * sc;
+  const dh = ih * sc;
+  const ox = Math.max(0, dw - needW);
+  const oy = Math.max(0, dh - needH);
+  return { sxOffset, syOffset, iw, ih, dw, dh, ox, oy, rad };
+}
+
+export function paintPhotoToCtx(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+  mode: FrameMode,
+  fx: number,
+  fy: number,
+  options?: FramePaintOptions | [number, number] | null
+): void {
+  const rawW = img.naturalWidth || img.width;
+  const rawH = img.naturalHeight || img.height;
+  if (rawW === 0 || rawH === 0 || rw <= 0 || rh <= 0) return;
+
+  const isLegacyTuple = Array.isArray(options);
+  const opacity = isLegacyTuple ? 1 : clamp(options?.opacity ?? 1, 0, 1);
+  const zoom = isLegacyTuple ? 1 : clamp(options?.zoom ?? 1, 1, 4);
+  const rotation = isLegacyTuple ? 0 : clamp(options?.rotation ?? 0, -180, 180);
+  const cropRatio = isLegacyTuple ? options : options?.cropRatio ?? null;
+
+  if (opacity <= 0.001) return;
+
+  const layout = computeFrameDrawLayout(rawW, rawH, rw, rh, mode, zoom, rotation, cropRatio);
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
-  if (mode === 'fit') {
+  ctx.globalAlpha *= opacity;
+
+  if (mode === 'fit' && opacity >= 0.999) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(rx, ry, rw, rh);
-    const sc = Math.min(rw / iw, rh / ih);
-    const dw = iw * sc;
-    const dh = ih * sc;
-    const dx = rx + (rw - dw) / 2;
-    const dy = ry + (rh - dh) / 2;
-    ctx.drawImage(img, sxOffset, syOffset, iw, ih, dx, dy, dw, dh);
-  } else {
-    const sc = Math.max(rw / iw, rh / ih);
-    const sw = rw / sc;
-    const sh = rh / sc;
-    const sx = sxOffset + (iw - sw) * fx;
-    const sy = syOffset + (ih - sh) * fy;
-    ctx.drawImage(img, sx, sy, sw, sh, rx, ry, rw, rh);
   }
+
+  const offsetX = (0.5 - fx) * layout.ox;
+  const offsetY = (0.5 - fy) * layout.oy;
+
+  ctx.translate(rx + rw / 2, ry + rh / 2);
+  if (layout.rad !== 0) {
+    ctx.rotate(layout.rad);
+  }
+  ctx.drawImage(
+    img,
+    layout.sxOffset,
+    layout.syOffset,
+    layout.iw,
+    layout.ih,
+    -layout.dw / 2 + offsetX,
+    -layout.dh / 2 + offsetY,
+    layout.dw,
+    layout.dh
+  );
 
   ctx.restore();
 }
@@ -118,8 +192,8 @@ export async function renderSpreadToCanvas(
   filenameUrlMap: Map<string, string>,
   cropRatio?: [number, number] | null
 ): Promise<HTMLCanvasElement> {
-  const swUnits = spreadWidthUnits(album);
-  const shUnits = spreadHeightUnits(album);
+  const swUnits = spreadWidthUnits(album, spread);
+  const shUnits = spreadHeightUnits(album, spread);
   const scale = outW / swUnits;
   const outH = Math.max(1, Math.round(shUnits * scale));
 
@@ -158,7 +232,12 @@ export async function renderSpreadToCanvas(
       return;
     }
 
-    paintPhotoToCtx(ctx, img, x0, y0, rw, rh, f.mode, f.fx, f.fy, cropRatio);
+    paintPhotoToCtx(ctx, img, x0, y0, rw, rh, f.mode, f.fx, f.fy, {
+      opacity: f.opacity,
+      zoom: f.zoom,
+      rotation: f.rotation,
+      cropRatio,
+    });
   });
 
   return canvas;

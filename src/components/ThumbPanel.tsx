@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { FolderOpen, ImagePlus, Sparkles, Trash2 } from 'lucide-react';
+import { FolderOpen, ImagePlus, Trash2 } from 'lucide-react';
 import { PhotoAsset } from '../types/album';
 
 export type SortMode = 'date' | 'name';
@@ -13,8 +13,6 @@ interface ThumbPanelProps {
   onHideUsedChange: (hide: boolean) => void;
   onImportFiles: (files: File[]) => void;
   onRemovePhotos: (paths: string[]) => void;
-  onLoadSamples: () => void;
-  hasSamplesLoaded: boolean;
   onAddPhotosToSpread: (paths: string[]) => void;
 }
 
@@ -27,8 +25,6 @@ export const ThumbPanel: React.FC<ThumbPanelProps> = ({
   onHideUsedChange,
   onImportFiles,
   onRemovePhotos,
-  onLoadSamples,
-  hasSamplesLoaded,
   onAddPhotosToSpread,
 }) => {
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -112,7 +108,7 @@ export const ThumbPanel: React.FC<ThumbPanelProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div>
           <select
             value={sortMode}
             onChange={(e) => onSortChange(e.target.value as SortMode)}
@@ -122,18 +118,6 @@ export const ThumbPanel: React.FC<ThumbPanelProps> = ({
             <option value="date">Sort by Date</option>
             <option value="name">Sort by Name</option>
           </select>
-
-          {!hasSamplesLoaded && (
-            <button
-              type="button"
-              onClick={onLoadSamples}
-              title="Include sample studio photos"
-              className="px-2.5 py-1.5 rounded-md bg-[#252830] hover:bg-[#2f333d] border border-zinc-700 text-xs text-zinc-300 whitespace-nowrap inline-flex items-center gap-1"
-            >
-              <Sparkles className="w-3 h-3" />
-              Samples
-            </button>
-          )}
         </div>
 
         <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer hover:text-zinc-200">

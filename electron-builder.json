@@ -1,6 +1,6 @@
 {
-  "appId": "com.albumcraft.studio",
-  "productName": "AlbumCraft",
+  "appId": "com.albumfold.studio",
+  "productName": "Albumfold",
   "directories": {
     "output": "release"
   },
@@ -9,8 +9,7 @@
     "electron/**/*",
     "package.json",
     "!dist/assets/aistudio/*.mp4",
-    "!dist/assets/aistudio/*.py",
-    "!dist/assets/aistudio/*.png"
+    "!dist/assets/aistudio/*.py"
   ],
   "win": {
     "target": [

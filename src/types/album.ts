@@ -17,11 +17,21 @@ export interface FrameData {
   mode: FrameMode;
   fx: number; // focal X 0..1
   fy: number; // focal Y 0..1
+  opacity?: number; // 0..1 (default 1)
+  zoom?: number; // 1..4 magnification inside frame (default 1)
+  rotation?: number; // degrees -180..180 (default 0)
 }
 
 export interface Spread {
   id: string;
   frames: FrameData[];
+  isCover?: boolean;
+}
+
+export interface CoverConfig {
+  width_in: number;
+  height_in: number;
+  dpi: number;
 }
 
 export interface AlbumProject {
@@ -31,6 +41,7 @@ export interface AlbumProject {
   width_in: number;
   height_in: number;
   dpi: number;
+  coverConfig?: CoverConfig | null;
   cover: string; // base64 JPEG data URL or raw base64
   folder: string;
   spreads: Spread[];
@@ -68,12 +79,55 @@ export function createId(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function spreadWidthUnits(album: Pick<AlbumProject, 'width_in'>): number {
-  return album.width_in * UNITS_PER_INCH;
+export function hasCoverSpread(album: Pick<AlbumProject, 'spreads'>): boolean {
+  return Boolean(album.spreads[0]?.isCover);
 }
 
-export function spreadHeightUnits(album: Pick<AlbumProject, 'height_in'>): number {
-  return album.height_in * UNITS_PER_INCH;
+export function getSpreadDimensions(
+  album: Pick<AlbumProject, 'width_in' | 'height_in' | 'dpi' | 'coverConfig'>,
+  spread?: Pick<Spread, 'isCover'> | null
+): { width_in: number; height_in: number; dpi: number } {
+  if (spread?.isCover && album.coverConfig) {
+    return {
+      width_in: album.coverConfig.width_in,
+      height_in: album.coverConfig.height_in,
+      dpi: album.coverConfig.dpi,
+    };
+  }
+  return {
+    width_in: album.width_in,
+    height_in: album.height_in,
+    dpi: album.dpi,
+  };
+}
+
+export function getSpreadLabel(
+  album: Pick<AlbumProject, 'spreads'>,
+  index: number
+): string {
+  const sp = album.spreads[index];
+  if (sp?.isCover) return 'Cover';
+  const offset = hasCoverSpread(album) ? 1 : 0;
+  const interiorIdx = Math.max(0, index - offset);
+  return `Pages ${2 * interiorIdx + 1}–${2 * interiorIdx + 2}`;
+}
+
+export function getInteriorSpreadCount(album: Pick<AlbumProject, 'spreads'>): number {
+  return hasCoverSpread(album) ? Math.max(0, album.spreads.length - 1) : album.spreads.length;
+}
+
+export function spreadWidthUnits(
+  album: Pick<AlbumProject, 'width_in' | 'height_in' | 'dpi' | 'coverConfig'>,
+  spread?: Pick<Spread, 'isCover'> | null
+): number {
+  return getSpreadDimensions(album, spread).width_in * UNITS_PER_INCH;
+}
+
+export function spreadHeightUnits(
+  album: Pick<AlbumProject, 'width_in' | 'height_in' | 'dpi' | 'coverConfig'>,
+  spread?: Pick<Spread, 'isCover'> | null
+): number {
+  return getSpreadDimensions(album, spread).height_in * UNITS_PER_INCH;
 }
 
 export function cloneFrames(frames: FrameData[]): FrameData[] {

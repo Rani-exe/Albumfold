@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, X } from 'lucide-react';
-import { AlbumProject, FrameMode, Spread, createId } from '../types/album';
+import { AlbumProject, FrameMode, Spread, createId, getSpreadDimensions } from '../types/album';
 import { getLayoutsForCount } from '../lib/layouts';
 import { renderSpreadToDataUrl } from '../lib/render';
 
 interface LayoutPickerModalProps {
   open: boolean;
   album: AlbumProject;
+  isCover?: boolean;
   photoPaths: string[];
   photoUrlMap: Map<string, string>;
   filenameUrlMap: Map<string, string>;
@@ -19,6 +20,7 @@ type ToolOption = '1:1' | '3:2' | 'Original' | 'Fit' | 'Fill';
 export const LayoutPickerModal: React.FC<LayoutPickerModalProps> = ({
   open,
   album,
+  isCover,
   photoPaths,
   photoUrlMap,
   filenameUrlMap,
@@ -59,6 +61,7 @@ export const LayoutPickerModal: React.FC<LayoutPickerModalProps> = ({
         if (cancelled) return;
         const tempSpread: Spread = {
           id: createId('tmp'),
+          ...(isCover ? { isCover: true } : {}),
           frames: rects.map(([fx, fy, fw, fh], i) => ({
             id: `tmp_${i}`,
             path: orderedPaths[i],
@@ -95,9 +98,12 @@ export const LayoutPickerModal: React.FC<LayoutPickerModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, matchingLayouts, orderedPaths, currentMode, cropRatio, album, photoUrlMap, filenameUrlMap]);
+  }, [open, isCover, matchingLayouts, orderedPaths, currentMode, cropRatio, album, photoUrlMap, filenameUrlMap]);
 
   if (!open) return null;
+
+  const dims = getSpreadDimensions(album, isCover ? { isCover: true } : null);
+  const previewAspect = `${dims.width_in} / ${dims.height_in}`;
 
   const tools: ToolOption[] = ['1:1', '3:2', 'Original', 'Fit', 'Fill'];
 
@@ -187,7 +193,10 @@ export const LayoutPickerModal: React.FC<LayoutPickerModalProps> = ({
                         : 'ring-1 ring-zinc-800 hover:ring-zinc-600'
                     }`}
                   >
-                    <div className="w-full aspect-[2/1] bg-white rounded-xs overflow-hidden relative">
+                    <div
+                      style={{ aspectRatio: previewAspect }}
+                      className="w-full bg-white rounded-xs overflow-hidden relative"
+                    >
                       {src ? (
                         <img
                           src={src}

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   AlbumProject,
+  CoverConfig,
   FrameData,
   FrameMode,
   OverlaySettings,
@@ -31,6 +32,9 @@ import {
   UndoStack,
   clamp,
   createId,
+  getSpreadDimensions,
+  getSpreadLabel,
+  hasCoverSpread,
   spreadHeightUnits,
   spreadWidthUnits,
 } from '../types/album';
@@ -47,14 +51,13 @@ import { SortMode, ThumbPanel } from './ThumbPanel';
 import { SpreadStrip } from './SpreadStrip';
 import { LayoutPickerModal } from './LayoutPickerModal';
 import { ExportModal, ExportRequest } from './ExportModal';
+import { CoverSettingsModal } from './CoverSettingsModal';
 
 interface EditorViewProps {
   initialAlbum: AlbumProject;
   photos: PhotoAsset[];
-  hasSamplesLoaded: boolean;
   onImportFiles: (files: File[]) => Promise<PhotoAsset[]>;
   onRemovePhotos: (paths: string[]) => Promise<void> | void;
-  onLoadSamples: () => void;
   onSaveProject: (album: AlbumProject) => Promise<AlbumProject>;
   onExportProjectFile: (album: AlbumProject) => void;
   onBackToHome: () => void;
@@ -63,10 +66,8 @@ interface EditorViewProps {
 export const EditorView: React.FC<EditorViewProps> = ({
   initialAlbum,
   photos,
-  hasSamplesLoaded,
   onImportFiles,
   onRemovePhotos,
-  onLoadSamples,
   onSaveProject,
   onExportProjectFile,
   onBackToHome,
@@ -87,6 +88,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
   });
 
   const [layoutsOpen, setLayoutsOpen] = useState(false);
+  const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [confirmDeleteSpread, setConfirmDeleteSpread] = useState(false);
   const [confirmUnsavedExit, setConfirmUnsavedExit] = useState(false);
 
@@ -273,7 +275,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
           // 1. Center drop -> Replace existing photo inside its container
           if (dropTarget.zone === 'replace') {
             const next = frames.map((f) =>
-              f.id === target.id ? { ...f, path: paths[0], fx: 0.5, fy: 0.5 } : f
+              f.id === target.id
+                ? { ...f, path: paths[0], fx: 0.5, fy: 0.5, zoom: 1, rotation: 0 }
+                : f
             );
             updateSpreadFrames(curIndex, next, true);
             setSelectedIds([target.id]);
@@ -282,8 +286,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
           }
 
           // 2. Edge drop -> Snap & split target frame above, below, left, or right
-          const sw = spreadWidthUnits(album);
-          const sh = spreadHeightUnits(album);
+          const sw = spreadWidthUnits(album, currentSpread);
+          const sh = spreadHeightUnits(album, currentSpread);
           const { x, y, w, h } = target;
           const k = paths.length;
           const gapX = Math.min(w * 0.08, 12 / sw);
@@ -384,7 +388,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           : `Added ${paths.length} photo(s)`
       );
     },
-    [album, frames, curIndex, pushUndoForCurrent, updateSpreadFrames, showStatus]
+    [album, currentSpread, frames, curIndex, pushUndoForCurrent, updateSpreadFrames, showStatus]
   );
 
   const handleDropExternalFiles = useCallback(
@@ -412,10 +416,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
       if (zone === 'replace') {
         const next = frames.map((f) => {
           if (f.id === src.id) {
-            return { ...f, path: tgt.path, fx: 0.5, fy: 0.5 };
+            return { ...f, path: tgt.path, fx: 0.5, fy: 0.5, zoom: 1, rotation: 0 };
           }
           if (f.id === tgt.id) {
-            return { ...f, path: src.path, fx: 0.5, fy: 0.5 };
+            return { ...f, path: src.path, fx: 0.5, fy: 0.5, zoom: 1, rotation: 0 };
           }
           return f;
         });
@@ -430,8 +434,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const targetIdx = remaining.findIndex((f) => f.id === tgt.id);
       if (targetIdx < 0) return;
 
-      const sw = spreadWidthUnits(album);
-      const sh = spreadHeightUnits(album);
+      const sw = spreadWidthUnits(album, currentSpread);
+      const sh = spreadHeightUnits(album, currentSpread);
       const { x, y, w, h } = tgt;
       const gapX = Math.min(w * 0.08, 12 / sw);
       const gapY = Math.min(h * 0.08, 12 / sh);
@@ -487,7 +491,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           : 'to right of';
       showStatus(`Snapped photo ${dirLabel} frame`);
     },
-    [album, frames, curIndex, pushUndoForCurrent, updateSpreadFrames, showStatus]
+    [album, currentSpread, frames, curIndex, pushUndoForCurrent, updateSpreadFrames, showStatus]
   );
 
   const handleToggleFrameMode = useCallback(
@@ -518,8 +522,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
     if (selectedIds.length === 0) return;
     pushUndoForCurrent();
 
-    const sw = spreadWidthUnits(album);
-    const sh = spreadHeightUnits(album);
+    const sw = spreadWidthUnits(album, currentSpread);
+    const sh = spreadHeightUnits(album, currentSpread);
     const selSet = new Set(selectedIds);
 
     const next = await Promise.all(
@@ -560,12 +564,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
           mode: 'fill' as FrameMode,
           fx: 0.5,
           fy: 0.5,
+          zoom: 1,
+          rotation: 0,
         };
       })
     );
 
     updateSpreadFrames(curIndex, next, true);
-  }, [selectedIds, album, frames, curIndex, photoUrlMap, filenameUrlMap, pushUndoForCurrent, updateSpreadFrames]);
+  }, [selectedIds, album, currentSpread, frames, curIndex, photoUrlMap, filenameUrlMap, pushUndoForCurrent, updateSpreadFrames]);
 
   const removeSelected = useCallback(() => {
     if (selectedIds.length === 0) return;
@@ -616,8 +622,8 @@ export const EditorView: React.FC<EditorViewProps> = ({
     (dx: number, dy: number) => {
       if (selectedIds.length === 0) return;
       pushUndoForCurrent();
-      const sw = spreadWidthUnits(album);
-      const sh = spreadHeightUnits(album);
+      const sw = spreadWidthUnits(album, currentSpread);
+      const sh = spreadHeightUnits(album, currentSpread);
       const selSet = new Set(selectedIds);
       const next = frames.map((f) => {
         if (!selSet.has(f.id)) return f;
@@ -627,22 +633,27 @@ export const EditorView: React.FC<EditorViewProps> = ({
       });
       updateSpreadFrames(curIndex, next, true);
     },
-    [selectedIds, album, frames, curIndex, pushUndoForCurrent, updateSpreadFrames]
+    [selectedIds, album, currentSpread, frames, curIndex, pushUndoForCurrent, updateSpreadFrames]
   );
 
   const addSpread = () => {
     const insertAt = album.spreads.length;
     const nextSpreads = [...album.spreads, { id: createId('sp'), frames: [] }];
-    setAlbum((prev) => ({ ...prev, spreads: nextSpreads }));
+    const nextAlbum = { ...album, spreads: nextSpreads };
+    setAlbum(nextAlbum);
     setCurIndex(insertAt);
     setSelectedIds([]);
     undoStackRef.current.reset();
     refreshUndoUI();
     setDirty(true);
-    showStatus(`Added Pages ${2 * insertAt + 1}–${2 * insertAt + 2}`);
+    showStatus(`Added ${getSpreadLabel(nextAlbum, insertAt)}`);
   };
 
   const requestDeleteSpread = () => {
+    if (album.spreads[curIndex]?.isCover) {
+      showStatus('The cover page is locked and cannot be deleted');
+      return;
+    }
     if (album.spreads.length <= 1) {
       showStatus('An album needs at least one spread');
       return;
@@ -652,7 +663,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
   const confirmDeleteCurrentSpread = () => {
     setConfirmDeleteSpread(false);
-    if (album.spreads.length <= 1) return;
+    if (album.spreads.length <= 1 || album.spreads[curIndex]?.isCover) return;
     const nextSpreads = album.spreads.filter((_, i) => i !== curIndex);
     setAlbum((prev) => ({ ...prev, spreads: nextSpreads }));
     setCurIndex(Math.min(curIndex, nextSpreads.length - 1));
@@ -664,6 +675,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
   const reorderSpreads = (fromIdx: number, toIdx: number) => {
     if (fromIdx === toIdx) return;
+    if (hasCoverSpread(album) && (fromIdx === 0 || toIdx === 0)) return;
     const nextSpreads = [...album.spreads];
     const [moved] = nextSpreads.splice(fromIdx, 1);
     nextSpreads.splice(toIdx, 0, moved);
@@ -673,12 +685,67 @@ export const EditorView: React.FC<EditorViewProps> = ({
     else if (fromIdx < curIndex && curIndex <= toIdx) nextCur -= 1;
     else if (toIdx <= curIndex && curIndex < fromIdx) nextCur += 1;
 
-    setAlbum((prev) => ({ ...prev, spreads: nextSpreads }));
+    const nextAlbum = { ...album, spreads: nextSpreads };
+    setAlbum(nextAlbum);
     setCurIndex(nextCur);
     undoStackRef.current.reset();
     refreshUndoUI();
     setDirty(true);
-    showStatus(`Moved spread to Pages ${2 * toIdx + 1}–${2 * toIdx + 2}`);
+    showStatus(`Moved spread to ${getSpreadLabel(nextAlbum, toIdx)}`);
+  };
+
+  const handleSaveCoverSettings = (nextCoverConfig: CoverConfig | null) => {
+    setCoverModalOpen(false);
+    const currentlyHasCover = hasCoverSpread(album);
+
+    if (!nextCoverConfig) {
+      if (!currentlyHasCover) return;
+      const remaining = album.spreads.filter((sp, i) => !(i === 0 && sp.isCover));
+      const nextSpreads = remaining.length > 0 ? remaining : [{ id: createId('sp'), frames: [] }];
+      const nextCur = curIndex === 0 ? 0 : Math.min(curIndex - 1, nextSpreads.length - 1);
+      setAlbum((prev) => ({
+        ...prev,
+        coverConfig: null,
+        spreads: nextSpreads,
+      }));
+      setCurIndex(nextCur);
+      setSelectedIds([]);
+      undoStackRef.current.reset();
+      refreshUndoUI();
+      setDirty(true);
+      showStatus('Removed cover page');
+      return;
+    }
+
+    if (!currentlyHasCover) {
+      const nextSpreads = [
+        { id: createId('sp'), isCover: true, frames: [] },
+        ...album.spreads,
+      ];
+      setAlbum((prev) => ({
+        ...prev,
+        coverConfig: nextCoverConfig,
+        spreads: nextSpreads,
+      }));
+      setCurIndex(0);
+      setSelectedIds([]);
+      undoStackRef.current.reset();
+      refreshUndoUI();
+      setDirty(true);
+      showStatus(
+        `Added cover page (${nextCoverConfig.width_in}×${nextCoverConfig.height_in} in · ${nextCoverConfig.dpi} DPI)`
+      );
+      return;
+    }
+
+    setAlbum((prev) => ({
+      ...prev,
+      coverConfig: nextCoverConfig,
+    }));
+    setDirty(true);
+    showStatus(
+      `Updated cover to ${nextCoverConfig.width_in}×${nextCoverConfig.height_in} in · ${nextCoverConfig.dpi} DPI`
+    );
   };
 
   const openExportWizard = useCallback(() => {
@@ -705,7 +772,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           isExporting: false,
           current: 1,
           total: 1,
-          doneMessage: `Downloaded ${safeName}.albumcraft project file.`,
+          doneMessage: `Downloaded ${safeName}.albumfold project file.`,
           errorMessage: null,
         });
         return;
@@ -715,9 +782,9 @@ export const EditorView: React.FC<EditorViewProps> = ({
       const n = album.spreads.length;
 
       if (req.format === 'pdf') {
-        const pdfDpi = req.pdfDpi || album.dpi;
-        const outW = Math.round(album.width_in * pdfDpi);
-        const orientation = album.width_in >= album.height_in ? 'landscape' : 'portrait';
+        const useClientProof = Boolean(req.pdfDpi && req.pdfDpi < album.dpi);
+        const firstDims = getSpreadDimensions(album, album.spreads[0]);
+        const firstOrient = firstDims.width_in >= firstDims.height_in ? 'landscape' : 'portrait';
 
         setExportState({
           open: true,
@@ -730,17 +797,23 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
         try {
           const doc = new jsPDF({
-            orientation,
+            orientation: firstOrient,
             unit: 'in',
-            format: [album.width_in, album.height_in],
+            format: [firstDims.width_in, firstDims.height_in],
             compress: true,
           });
 
           for (let i = 0; i < n; i++) {
             if (exportCancelledRef.current) return;
+            const sp = album.spreads[i];
+            const dims = getSpreadDimensions(album, sp);
+            const targetDpi = useClientProof ? Math.min(dims.dpi, req.pdfDpi!) : dims.dpi;
+            const outW = Math.round(dims.width_in * targetDpi);
+            const orientation = dims.width_in >= dims.height_in ? 'landscape' : 'portrait';
+
             const dataUrl = await renderSpreadToDataUrl(
               album,
-              album.spreads[i],
+              sp,
               outW,
               photoUrlMap,
               filenameUrlMap,
@@ -748,15 +821,15 @@ export const EditorView: React.FC<EditorViewProps> = ({
             );
             if (exportCancelledRef.current) return;
             if (i > 0) {
-              doc.addPage([album.width_in, album.height_in], orientation);
+              doc.addPage([dims.width_in, dims.height_in], orientation);
             }
             doc.addImage(
               dataUrl,
               'JPEG',
               0,
               0,
-              album.width_in,
-              album.height_in,
+              dims.width_in,
+              dims.height_in,
               undefined,
               'FAST'
             );
@@ -769,7 +842,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           setExportState((s) => ({
             ...s,
             isExporting: false,
-            doneMessage: `Exported ${safeName}.pdf (${n} ${n === 1 ? 'spread' : 'spreads'}, ${album.width_in}×${album.height_in} in at ${pdfDpi} DPI).`,
+            doneMessage: `Exported ${safeName}.pdf (${n} ${n === 1 ? 'spread' : 'pages'}, ${album.width_in}×${album.height_in} in${useClientProof ? ` at ${req.pdfDpi} DPI proof` : ' print resolution'}).`,
           }));
         } catch (err) {
           setExportState((s) => ({
@@ -794,36 +867,46 @@ export const EditorView: React.FC<EditorViewProps> = ({
 
       try {
         if (n === 1) {
+          const sp = album.spreads[0];
+          const dims = getSpreadDimensions(album, sp);
+          const spOutW = Math.round(dims.width_in * dims.dpi);
+          const fileName = sp.isCover ? 'cover.jpg' : 'spread_01.jpg';
           const blob = await renderSpreadToJpegBlob(
             album,
-            album.spreads[0],
-            outW,
-            album.dpi,
+            sp,
+            spOutW,
+            dims.dpi,
             photoUrlMap,
             filenameUrlMap
           );
           if (exportCancelledRef.current) return;
           setExportState((s) => ({ ...s, current: 1 }));
-          triggerBlobDownload(blob, 'spread_01.jpg');
+          triggerBlobDownload(blob, fileName);
           setExportState((s) => ({
             ...s,
             isExporting: false,
-            doneMessage: `Exported spread_01.jpg (${outW}px wide at ${album.dpi} DPI).`,
+            doneMessage: `Exported ${fileName} (${spOutW}px wide at ${dims.dpi} DPI).`,
           }));
         } else {
           const zip = new JSZip();
+          let interiorSeq = 0;
           for (let i = 0; i < n; i++) {
             if (exportCancelledRef.current) return;
+            const sp = album.spreads[i];
+            const dims = getSpreadDimensions(album, sp);
+            const spOutW = Math.round(dims.width_in * dims.dpi);
             const blob = await renderSpreadToJpegBlob(
               album,
-              album.spreads[i],
-              outW,
-              album.dpi,
+              sp,
+              spOutW,
+              dims.dpi,
               photoUrlMap,
               filenameUrlMap
             );
             if (exportCancelledRef.current) return;
-            const fileName = `spread_${String(i + 1).padStart(2, '0')}.jpg`;
+            const fileName = sp.isCover
+              ? 'cover.jpg'
+              : `spread_${String(++interiorSeq).padStart(2, '0')}.jpg`;
             zip.file(fileName, blob);
             setExportState((s) => ({ ...s, current: i + 1 }));
           }
@@ -833,7 +916,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           setExportState((s) => ({
             ...s,
             isExporting: false,
-            doneMessage: `Saved ${n} spreads (${outW}px wide at ${album.dpi} DPI) inside ${safeName}_spreads.zip.`,
+            doneMessage: `Saved ${n} ${hasCoverSpread(album) ? 'pages (including cover.jpg)' : 'spreads'} (${outW}px wide at ${album.dpi} DPI) inside ${safeName}_spreads.zip.`,
           }));
         }
       } catch (err) {
@@ -944,7 +1027,10 @@ export const EditorView: React.FC<EditorViewProps> = ({
           </h1>
 
           <span className="hidden sm:inline text-xs text-zinc-500 font-mono tabular-nums whitespace-nowrap shrink-0">
-            {album.width_in}×{album.height_in} in · {album.dpi} DPI
+            {(() => {
+              const d = getSpreadDimensions(album, currentSpread);
+              return `${d.width_in}×${d.height_in} in · ${d.dpi} DPI`;
+            })()}
           </span>
         </div>
 
@@ -1002,7 +1088,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           title="Previous Spread (PageUp)"
         />
         <span className="px-2 text-xs font-medium text-zinc-300 tabular-nums whitespace-nowrap shrink-0">
-          Pages {2 * curIndex + 1}–{2 * curIndex + 2}{' '}
+          {getSpreadLabel(album, curIndex)}{' '}
           <span className="text-zinc-500">
             ({curIndex + 1}/{album.spreads.length})
           </span>
@@ -1019,8 +1105,13 @@ export const EditorView: React.FC<EditorViewProps> = ({
         <ToolbarBtn
           icon={<Trash2 className="w-3.5 h-3.5" />}
           label="Delete Spread"
+          disabled={Boolean(currentSpread?.isCover) || album.spreads.length <= 1}
           onClick={requestDeleteSpread}
-          title="Delete Current Spread"
+          title={
+            currentSpread?.isCover
+              ? 'Cover page is locked and cannot be deleted'
+              : 'Delete Current Spread'
+          }
         />
 
         <Divider />
@@ -1125,8 +1216,6 @@ export const EditorView: React.FC<EditorViewProps> = ({
               showStatus(`Loaded ${added.length} photo(s)`);
             }
           }}
-          onLoadSamples={onLoadSamples}
-          hasSamplesLoaded={hasSamplesLoaded}
           onAddPhotosToSpread={(paths) => addPhotosToSpread(paths, null)}
           onRemovePhotos={handleRemoveLibraryPhotos}
         />
@@ -1134,6 +1223,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         <SpreadCanvas
           ref={canvasRef}
           album={album}
+          spread={currentSpread}
           frames={frames}
           selectedIds={selectedIds}
           overlay={overlay}
@@ -1178,6 +1268,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
         }}
         onReorderSpreads={reorderSpreads}
         onAddSpread={addSpread}
+        onManageCover={() => setCoverModalOpen(true)}
       />
 
       {/* Quiet Studio Footer Bar */}
@@ -1192,6 +1283,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
       <LayoutPickerModal
         open={layoutsOpen}
         album={album}
+        isCover={currentSpread?.isCover}
         photoPaths={layoutPickerPaths}
         photoUrlMap={photoUrlMap}
         filenameUrlMap={filenameUrlMap}
@@ -1220,6 +1312,14 @@ export const EditorView: React.FC<EditorViewProps> = ({
         onClose={() => setExportState((s) => ({ ...s, open: false, isExporting: false }))}
       />
 
+      {/* Cover Page Settings Modal */}
+      <CoverSettingsModal
+        open={coverModalOpen}
+        album={album}
+        onClose={() => setCoverModalOpen(false)}
+        onSave={handleSaveCoverSettings}
+      />
+
       {/* Delete Spread Confirmation */}
       {confirmDeleteSpread && (
         <div
@@ -1230,7 +1330,7 @@ export const EditorView: React.FC<EditorViewProps> = ({
           <div className="w-full max-w-sm rounded-xl bg-[#1e2026] border border-zinc-700 p-6 shadow-2xl space-y-4">
             <h3 className="text-base font-semibold text-white">Delete Spread</h3>
             <p className="text-sm text-zinc-300">
-              Delete Pages {2 * curIndex + 1}–{2 * curIndex + 2} and its photos?
+              Delete {getSpreadLabel(album, curIndex)} and its photos?
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button

@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ArrowLeftRight, Maximize2, Minimize2, Move, Trash2 } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Contrast,
+  Maximize2,
+  Minimize2,
+  Move,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  Trash2,
+  ZoomIn,
+} from 'lucide-react';
 import {
   AlbumProject,
   BLEED,
@@ -9,11 +20,18 @@ import {
   SAFE_INNER,
   SAFE_OUTER,
   SNAP_PX,
+  Spread,
   clamp,
   spreadHeightUnits,
   spreadWidthUnits,
 } from '../types/album';
-import { getCachedImage, loadImageElement, paintPhotoToCtx, resolvePhotoUrl } from '../lib/render';
+import {
+  computeFrameDrawLayout,
+  getCachedImage,
+  loadImageElement,
+  paintPhotoToCtx,
+  resolvePhotoUrl,
+} from '../lib/render';
 
 export type FrameDropZone = 'replace' | 'top' | 'bottom' | 'left' | 'right';
 
@@ -29,6 +47,7 @@ export interface SpreadCanvasHandle {
 
 interface SpreadCanvasProps {
   album: AlbumProject;
+  spread?: Spread | null;
   frames: FrameData[];
   selectedIds: string[];
   overlay: OverlaySettings;
@@ -125,6 +144,7 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
   (
     {
       album,
+      spread,
       frames,
       selectedIds,
       overlay,
@@ -147,8 +167,8 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
-    const sw = spreadWidthUnits(album);
-    const sh = spreadHeightUnits(album);
+    const sw = spreadWidthUnits(album, spread);
+    const sh = spreadHeightUnits(album, spread);
 
     // Viewport transform: screenX = sceneX * scale + panX
     const transformRef = useRef({ scale: 0.4, panX: 40, panY: 40, autoFit: true });
@@ -159,6 +179,8 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
     const [spaceDown, setSpaceDown] = useState(false);
     const [viewTick, setViewTick] = useState(0);
     const [isInteracting, setIsInteracting] = useState(false);
+    const [showAdjustments, setShowAdjustments] = useState(true);
+    const sliderUndoActiveRef = useRef(false);
 
     // Keep latest props in refs for smooth RAF / event access
     const framesRef = useRef(frames);
@@ -339,7 +361,11 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
           ctx.save();
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
-          paintPhotoToCtx(ctx, img, fx, fy, fw, fh, f.mode, f.fx, f.fy);
+          paintPhotoToCtx(ctx, img, fx, fy, fw, fh, f.mode, f.fx, f.fy, {
+            opacity: f.opacity,
+            zoom: f.zoom,
+            rotation: f.rotation,
+          });
           ctx.restore();
         } else {
           ctx.fillStyle = '#3f434c';
@@ -525,7 +551,7 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
 
     useEffect(() => {
       fitToWindow();
-    }, [album.id, album.width_in, album.height_in, fitToWindow]);
+    }, [album.id, sw, sh, fitToWindow]);
 
     useEffect(() => {
       redraw();
@@ -617,16 +643,21 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
     };
 
     const hasCropOverflow = (frame: FrameData): boolean => {
-      if (frame.mode !== 'fill') return false;
       const url = resolvePhotoUrl(frame.path, photoUrlMap, filenameUrlMap);
       const img = url ? getCachedImage(url) : null;
-      if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) return true;
-      const fw = frame.w * sw;
-      const fh = frame.h * sh;
-      const sc = Math.max(fw / img.naturalWidth, fh / img.naturalHeight);
-      const ox = img.naturalWidth * sc - fw;
-      const oy = img.naturalHeight * sc - fh;
-      return ox > 0.5 || oy > 0.5;
+      if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) {
+        return frame.mode === 'fill' || (frame.zoom ?? 1) > 1.001;
+      }
+      const layout = computeFrameDrawLayout(
+        img.naturalWidth,
+        img.naturalHeight,
+        frame.w * sw,
+        frame.h * sh,
+        frame.mode,
+        frame.zoom ?? 1,
+        frame.rotation ?? 0
+      );
+      return layout.ox > 0.5 || layout.oy > 0.5;
     };
 
     const updateHoverCursor = (sx: number, sy: number, ctrlOrMeta: boolean) => {
@@ -659,7 +690,7 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
         setCursor('move');
         return;
       }
-      if (hit.mode === 'fill') {
+      if (hasCropOverflow(hit)) {
         setCursor('grab');
         return;
       }
@@ -806,9 +837,9 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
         onSelectIds(nextSelected);
       }
 
-      // Ctrl/Cmd/Alt + Drag OR multi-selected OR Fit mode (no crop overflow) -> move frame container
+      // Ctrl/Cmd/Alt + Drag OR multi-selected OR no crop overflow -> move frame container
       const forceMoveFrame = e.ctrlKey || e.metaKey || e.altKey || nextSelected.length > 1;
-      if (!forceMoveFrame && hit.mode === 'fill' && hasCropOverflow(hit)) {
+      if (!forceMoveFrame && hasCropOverflow(hit)) {
         onEditStart();
         opRef.current = {
           type: 'pan',
@@ -1031,14 +1062,23 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
 
         const fw = target.w * sw;
         const fh = target.h * sh;
-        const iw = img.naturalWidth;
-        const ih = img.naturalHeight;
-        const sc = Math.max(fw / iw, fh / ih);
-        const ox = iw * sc - fw;
-        const oy = ih * sc - fh;
+        const layout = computeFrameDrawLayout(
+          img.naturalWidth,
+          img.naturalHeight,
+          fw,
+          fh,
+          target.mode,
+          target.zoom ?? 1,
+          target.rotation ?? 0
+        );
 
-        const nextFx = ox > 0.01 ? clamp(op.startFx - dx / ox, 0, 1) : op.startFx;
-        const nextFy = oy > 0.01 ? clamp(op.startFy - dy / oy, 0, 1) : op.startFy;
+        const cos = Math.cos(layout.rad);
+        const sin = Math.sin(layout.rad);
+        const ldx = dx * cos + dy * sin;
+        const ldy = -dx * sin + dy * cos;
+
+        const nextFx = layout.ox > 0.01 ? clamp(op.startFx - ldx / layout.ox, 0, 1) : op.startFx;
+        const nextFy = layout.oy > 0.01 ? clamp(op.startFy - ldy / layout.oy, 0, 1) : op.startFy;
 
         const next = op.initialFrames.map((f) =>
           f.id === op.frameId ? { ...f, fx: nextFx, fy: nextFy } : f
@@ -1206,27 +1246,77 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
       }
     };
 
-    // Compute floating micro-toolbar position for single selected frame
+    // Slider adjustment helpers (push a single undo snapshot per drag/keyboard edit)
+    const beginSliderEdit = () => {
+      if (!sliderUndoActiveRef.current) {
+        sliderUndoActiveRef.current = true;
+        onEditStart();
+      }
+    };
+
+    const previewFramePatch = (frameId: string, patch: Partial<FrameData>) => {
+      beginSliderEdit();
+      const next = framesRef.current.map((f) => (f.id === frameId ? { ...f, ...patch } : f));
+      onFramesPreview(next);
+    };
+
+    const commitSliderEdit = () => {
+      if (!sliderUndoActiveRef.current) return;
+      sliderUndoActiveRef.current = false;
+      onFramesCommit(framesRef.current);
+    };
+
+    const commitFramePatch = (frameId: string, patch: Partial<FrameData>) => {
+      sliderUndoActiveRef.current = false;
+      onEditStart();
+      const next = framesRef.current.map((f) => (f.id === frameId ? { ...f, ...patch } : f));
+      onFramesCommit(next);
+    };
+
+    // Compute floating micro-toolbar and adjustment panel positions for single selected frame
     const singleSelectedFrame =
       !isInteracting && selectedIds.length === 1
         ? frames.find((f) => f.id === selectedIds[0]) || null
         : null;
 
+    const selOpacity = clamp(singleSelectedFrame?.opacity ?? 1, 0, 1);
+    const selZoom = clamp(singleSelectedFrame?.zoom ?? 1, 1, 4);
+    const selRotation = clamp(singleSelectedFrame?.rotation ?? 0, -180, 180);
+    const hasAdjustments =
+      Math.abs(selOpacity - 1) > 0.005 ||
+      Math.abs(selZoom - 1) > 0.005 ||
+      Math.abs(selRotation) > 0.2;
+
     let toolbarStyle: React.CSSProperties | null = null;
+    let adjustPanelStyle: React.CSSProperties | null = null;
     if (singleSelectedFrame && containerRef.current) {
       void viewTick;
       const { scale, panX, panY } = transformRef.current;
       const leftPx = singleSelectedFrame.x * sw * scale + panX;
       const topPx = singleSelectedFrame.y * sh * scale + panY;
       const widthPx = singleSelectedFrame.w * sw * scale;
+      const heightPx = singleSelectedFrame.h * sh * scale;
       const containerW = containerRef.current.clientWidth;
+      const containerH = containerRef.current.clientHeight;
 
-      const centerX = clamp(leftPx + widthPx / 2, 130, Math.max(130, containerW - 130));
-      const barTop = topPx > 44 ? topPx - 36 : topPx + 8;
+      const centerX = clamp(leftPx + widthPx / 2, 145, Math.max(145, containerW - 145));
+      const barTop = topPx > 44 ? topPx - 38 : topPx + 8;
 
       toolbarStyle = {
         left: `${centerX}px`,
         top: `${barTop}px`,
+        transform: 'translateX(-50%)',
+      };
+
+      const panelH = hasAdjustments ? 124 : 102;
+      const belowTop = topPx + heightPx + 10;
+      const panelCenterX = clamp(leftPx + widthPx / 2, 138, Math.max(138, containerW - 138));
+      const maxTop = Math.max(52, containerH - panelH - 12);
+      const panelTop = belowTop + panelH <= containerH - 10 ? Math.max(52, belowTop) : maxTop;
+
+      adjustPanelStyle = {
+        left: `${panelCenterX}px`,
+        top: `${panelTop}px`,
         transform: 'translateX(-50%)',
       };
     }
@@ -1250,12 +1340,12 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
           className="block w-full h-full touch-none"
         />
 
-        {/* Selected Frame Micro-Toolbar (Move container, Swap/Snap with another frame, Fill/Fit, Remove) */}
+        {/* Selected Frame Micro-Toolbar (Move container, Swap/Snap, Fill/Fit, Adjustments, Remove) */}
         {singleSelectedFrame && toolbarStyle && (
           <div
             style={toolbarStyle}
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute z-20 flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-[#141518]/95 border border-zinc-700/90 shadow-xl text-zinc-200 select-none"
+            className="absolute z-20 flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-[#141518]/95 border border-zinc-700/90 shadow-xl text-zinc-200 select-none backdrop-blur-sm"
           >
             <button
               type="button"
@@ -1290,12 +1380,184 @@ export const SpreadCanvas = React.forwardRef<SpreadCanvasHandle, SpreadCanvasPro
             </button>
             <button
               type="button"
+              onClick={() => setShowAdjustments((v) => !v)}
+              title={showAdjustments ? 'Hide image adjustments' : 'Show image adjustments'}
+              className={`relative p-1 rounded transition-colors ${
+                showAdjustments
+                  ? 'bg-zinc-700/90 text-yellow-400'
+                  : 'hover:bg-zinc-800 text-zinc-300 hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {hasAdjustments && !showAdjustments && (
+                <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-yellow-400" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={onRemoveSelected}
               title="Remove photo from spread"
               className="p-1 rounded hover:bg-red-500/20 text-zinc-300 hover:text-red-400 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
+          </div>
+        )}
+
+        {/* Selected Frame Image Adjustments Panel (Opacity, Zoom/Magnification, Rotate) */}
+        {singleSelectedFrame && showAdjustments && adjustPanelStyle && (
+          <div
+            style={adjustPanelStyle}
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="absolute z-20 w-[256px] px-3 py-2.5 rounded-lg bg-[#141518]/95 border border-zinc-700/90 shadow-2xl text-zinc-200 select-none backdrop-blur-sm"
+          >
+            <div className="flex flex-col gap-2.5">
+              {/* Opacity */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { opacity: 1 })}
+                  title="Reset opacity to 100%"
+                  className="text-zinc-400 hover:text-white transition-colors shrink-0"
+                >
+                  <Contrast className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="range"
+                  aria-label="Opacity"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={selOpacity}
+                  onPointerDown={beginSliderEdit}
+                  onChange={(e) =>
+                    previewFramePatch(singleSelectedFrame.id, {
+                      opacity: parseFloat(e.target.value),
+                    })
+                  }
+                  onPointerUp={commitSliderEdit}
+                  onPointerCancel={commitSliderEdit}
+                  onKeyUp={commitSliderEdit}
+                  onBlur={commitSliderEdit}
+                  className="flex-1 h-1 rounded-full appearance-none bg-zinc-700 accent-zinc-100 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { opacity: 1 })}
+                  title="Click to reset opacity"
+                  className="w-10 text-right text-[11px] font-medium tabular-nums text-zinc-300 hover:text-white transition-colors shrink-0"
+                >
+                  {Math.round(selOpacity * 100)}%
+                </button>
+              </div>
+
+              {/* Zoom / Magnification */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { zoom: 1, fx: 0.5, fy: 0.5 })}
+                  title="Reset zoom to 1.0×"
+                  className="text-zinc-400 hover:text-white transition-colors shrink-0"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="range"
+                  aria-label="Zoom"
+                  min={1}
+                  max={4}
+                  step={0.01}
+                  value={selZoom}
+                  onPointerDown={beginSliderEdit}
+                  onChange={(e) =>
+                    previewFramePatch(singleSelectedFrame.id, {
+                      zoom: parseFloat(e.target.value),
+                    })
+                  }
+                  onPointerUp={commitSliderEdit}
+                  onPointerCancel={commitSliderEdit}
+                  onKeyUp={commitSliderEdit}
+                  onBlur={commitSliderEdit}
+                  className="flex-1 h-1 rounded-full appearance-none bg-zinc-700 accent-zinc-100 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { zoom: 1, fx: 0.5, fy: 0.5 })}
+                  title="Click to reset zoom"
+                  className="w-10 text-right text-[11px] font-medium tabular-nums text-zinc-300 hover:text-white transition-colors shrink-0"
+                >
+                  {selZoom.toFixed(1)}×
+                </button>
+              </div>
+
+              {/* Rotate */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { rotation: 0 })}
+                  title="Reset rotation to 0°"
+                  className="text-zinc-400 hover:text-white transition-colors shrink-0"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                </button>
+                <div className="relative flex-1 flex items-center">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-px h-2.5 bg-zinc-500/80"
+                  />
+                  <input
+                    type="range"
+                    aria-label="Rotate"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={selRotation}
+                    onPointerDown={beginSliderEdit}
+                    onChange={(e) =>
+                      previewFramePatch(singleSelectedFrame.id, {
+                        rotation: parseFloat(e.target.value),
+                      })
+                    }
+                    onPointerUp={commitSliderEdit}
+                    onPointerCancel={commitSliderEdit}
+                    onKeyUp={commitSliderEdit}
+                    onBlur={commitSliderEdit}
+                    className="relative z-10 w-full h-1 rounded-full appearance-none bg-zinc-700 accent-zinc-100 cursor-pointer"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => commitFramePatch(singleSelectedFrame.id, { rotation: 0 })}
+                  title="Click to reset rotation"
+                  className="w-10 text-right text-[11px] font-medium tabular-nums text-zinc-300 hover:text-white transition-colors shrink-0"
+                >
+                  {Math.round(selRotation)}°
+                </button>
+              </div>
+
+              {hasAdjustments && (
+                <div className="flex justify-end pt-1 border-t border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitFramePatch(singleSelectedFrame.id, {
+                        opacity: 1,
+                        zoom: 1,
+                        rotation: 0,
+                        fx: 0.5,
+                        fy: 0.5,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset adjustments</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
